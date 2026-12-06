@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -306,7 +307,7 @@ fun TeleprompterScreen(
     try {
       scrollState.animateScrollTo(
         value = destination,
-        animationSpec = tween(durationMillis = 440, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 140, easing = LinearOutSlowInEasing),
       )
     } finally {
       isProgrammaticScroll = false
@@ -589,7 +590,7 @@ fun TeleprompterScreen(
           val animatedFocusTop by
             animateFloatAsState(
               targetValue = activeLineTopTarget,
-              animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+              animationSpec = tween(durationMillis = 100, easing = LinearOutSlowInEasing),
               label = "focusBarTop",
             )
 

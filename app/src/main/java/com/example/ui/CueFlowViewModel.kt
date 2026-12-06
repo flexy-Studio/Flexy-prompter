@@ -647,9 +647,9 @@ class CueFlowViewModel(
       viewModelScope.launch {
         var lastTickMs = System.currentTimeMillis()
         while (isActive) {
-          delay(50L)
+          delay(24L)
           val now = System.currentTimeMillis()
-          val dtMs = (now - lastTickMs).coerceIn(20L, 120L)
+          val dtMs = (now - lastTickMs).coerceIn(12L, 120L)
           lastTickMs = now
 
           val state = _teleprompterState.value
@@ -665,9 +665,9 @@ class CueFlowViewModel(
             continue
           }
 
-          val voiceActive = state.rmsLevel >= 0.18f || (now - lastVoiceEnergyMs) <= 350L
+          val voiceActive = state.rmsLevel >= 0.12f || (now - lastVoiceEnergyMs) <= 450L
           if (!voiceActive) continue
-          if (now - lastMatchTimestampMs < 120L) continue
+          if (now - lastMatchTimestampMs < 40L) continue
 
           val baseIdx =
             maxOf(utteranceAnchorWordIndex, confirmedAlignment.completedWordCount)
@@ -679,7 +679,7 @@ class CueFlowViewModel(
           val maxLeadCharEnd =
             minOf(
               currentWordToken.endChar,
-              maxOf(confirmedOffset, currentWordToken.startChar) + 8,
+              maxOf(confirmedOffset, currentWordToken.startChar) + 16,
             )
           val curAlignment = state.alignment
           val baseOffset = maxOf(curAlignment.matchedCharEndOffset, confirmedOffset)
@@ -687,9 +687,9 @@ class CueFlowViewModel(
 
           val wpm =
             (if (state.liveWpm >= 80) state.liveWpm else state.settings.fallbackWpm)
-              .coerceIn(100, 190)
+              .coerceIn(120, 220)
           val charsPerSec = (wpm * 6.2f) / 60f
-          val boost = if (state.rmsLevel > 0.40f) 1.25f else 1.0f
+          val boost = if (state.rmsLevel > 0.40f) 1.35f else 1.1f
           val deltaChars = (charsPerSec * boost * (dtMs / 1000f)).toInt().coerceAtLeast(1)
           val nextOffset = (baseOffset + deltaChars).coerceAtMost(maxLeadCharEnd)
 
@@ -755,7 +755,8 @@ class CueFlowViewModel(
 
     val anchor = utteranceAnchorWordIndex
     var bestAlignment: AlignmentProgress? = null
-    for (hypothesis in candidates.take(4)) {
+    val candidateLimit = if (isFinal) 4 else 2
+    for (hypothesis in candidates.take(candidateLimit)) {
       val candidateResult =
         aligner.align(
           tokens = tokens,

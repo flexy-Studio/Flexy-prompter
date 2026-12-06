@@ -50,7 +50,9 @@ class EnglishSpeechTracker(
   private var consecutiveErrors = 0
   private var noMatchStreak = 0
   private var sawSpeechEnergyInSession = false
-  private var allowOnDeviceAndOffline = true
+  // false = обычный (онлайн) распознаватель Google: partial-результаты приходят заметно быстрее.
+  // Офлайн включается автоматически только если сети/сервиса нет (см. onError).
+  private var allowOnDeviceAndOffline = false
   private var biasingStrings: ArrayList<String> = arrayListOf()
 
   private val _status = MutableStateFlow<ListeningStatus>(ListeningStatus.Idle)
@@ -196,10 +198,10 @@ class EnglishSpeechTracker(
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-US")
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1450L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 850L)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 200L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 600L)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && biasingStrings.isNotEmpty()) {
           putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(biasingStrings))
           putExtra(RecognizerIntent.EXTRA_ENABLE_BIASING_DEVICE_CONTEXT, true)
@@ -342,6 +344,16 @@ class EnglishSpeechTracker(
               _status.value = ListeningStatus.Unavailable
             }
           }
+          SpeechRecognizer.ERROR_NETWORK,
+          SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+          SpeechRecognizer.ERROR_SERVER -> {
+            // Нет сети — переключаемся на офлайн-распознавание
+            if (!allowOnDeviceAndOffline) {
+              allowOnDeviceAndOffline = true
+            }
+            consecutiveErrors++
+            scheduleRestart(delayMs = 60L, rebuildRecognizer = true, keepListeningStatus = true)
+          }
           SpeechRecognizer.ERROR_AUDIO -> {
             if (allowOnDeviceAndOffline) {
               allowOnDeviceAndOffline = false
@@ -362,7 +374,7 @@ class EnglishSpeechTracker(
               onNoMatchInNoise(noMatchStreak)
             }
             if (isTrackingRequested) {
-              scheduleRestart(delayMs = 50L, rebuildRecognizer = false, keepListeningStatus = true)
+              scheduleRestart(delayMs = 20L, rebuildRecognizer = false, keepListeningStatus = true)
             }
           }
           SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
@@ -401,7 +413,7 @@ class EnglishSpeechTracker(
         }
         onSessionCycleComplete()
         if (isTrackingRequested) {
-          scheduleRestart(delayMs = 50L, rebuildRecognizer = false, keepListeningStatus = true)
+          scheduleRestart(delayMs = 20L, rebuildRecognizer = false, keepListeningStatus = true)
         }
       }
 

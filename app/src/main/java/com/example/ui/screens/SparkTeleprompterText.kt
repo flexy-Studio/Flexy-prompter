@@ -50,7 +50,7 @@ import kotlin.math.pow
 import kotlin.random.Random
 
 private const val MAX_ACTIVE_SPARKS = 48
-private const val ILLUMINATION_TRANSITION_MS = 120L
+private const val ILLUMINATION_TRANSITION_MS = 70L
 private const val UNREAD_TEXT_SCALE = 0.92f
 private const val SPOKEN_TEXT_SCALE = 1.06f
 

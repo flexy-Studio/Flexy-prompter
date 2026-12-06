@@ -75,6 +75,7 @@ jobs:
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
             echo "build_type=release" >> "$GITHUB_OUTPUT"
           else
+            rm -f debug.keystore
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
             else

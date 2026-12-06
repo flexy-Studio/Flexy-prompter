@@ -555,15 +555,16 @@ fun TeleprompterScreen(
             } else {
               MaterialTheme.colorScheme.onBackground.copy(alpha = uiState.settings.unreadOpacity)
             }
-          val blurredCharIndices =
+          val blurredCharFlags =
             remember(
-              scriptText,
+              scriptText.length,
               uiState.tokens,
               uiState.alignment.activeWordIndex,
               uiState.alignment.completedWordCount,
               uiState.settings.memoryBlurEnabled,
             ) {
-              computeBlurredCharIndices(
+              computeBlurredCharFlags(
+                textLength = scriptText.length,
                 tokens = uiState.tokens,
                 alignment = uiState.alignment,
                 memoryBlurEnabled = uiState.settings.memoryBlurEnabled,
@@ -652,14 +653,14 @@ fun TeleprompterScreen(
                 displayText = scriptText,
                 tokens = uiState.tokens,
                 cues = uiState.cueMarkers,
-                blurredCharIndices = blurredCharIndices,
+                blurredCharFlags = blurredCharFlags,
                 spokenEndChar = sparkSpokenEnd,
                 baseTextStyle = baseTextStyle,
                 spokenColor = spokenColor,
                 unreadColor = unreadColor,
                 sparksEnabled = uiState.settings.sparkParticlesEnabled,
                 isStealth = isStealth,
-                scrollValuePx = scrollState.value.toFloat(),
+                scrollValueProvider = { scrollState.value.toFloat() },
                 viewportHeightPx = with(density) { targetWindowHeight.toPx() },
                 lineHeightPx = lineHeightPx,
                 onTextLayout = { textLayoutResult = it },
@@ -1022,15 +1023,6 @@ private fun StudioStatusStrip(
         }
       }
     }
-
-    uiState.aiNotice?.let { notice ->
-      Text(
-        text = notice,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.error,
-        modifier = Modifier.align(Alignment.CenterHorizontally),
-      )
-    }
   }
 }
 
@@ -1173,22 +1165,25 @@ private fun StudioBottomControls(
   }
 }
 
-private fun computeBlurredCharIndices(
+private fun computeBlurredCharFlags(
+  textLength: Int,
   tokens: List<ScriptToken>,
   alignment: AlignmentProgress,
   memoryBlurEnabled: Boolean,
-): Set<Int> {
-  if (!memoryBlurEnabled || tokens.isEmpty()) return emptySet()
+): BooleanArray {
+  if (!memoryBlurEnabled || tokens.isEmpty() || textLength <= 0) return BooleanArray(0)
   val hideFromIndex = (alignment.activeWordIndex + 1).coerceAtLeast(alignment.completedWordCount)
-  val blurred = HashSet<Int>(tokens.size * 4)
+  val flags = BooleanArray(textLength)
   for (t in tokens) {
     if (t.index >= hideFromIndex && t.original.length >= 3 && t.index % 3 != 0) {
-      for (cIdx in t.startChar until t.endChar) {
-        blurred.add(cIdx)
+      val start = t.startChar.coerceIn(0, textLength)
+      val end = t.endChar.coerceIn(0, textLength)
+      for (cIdx in start until end) {
+        flags[cIdx] = true
       }
     }
   }
-  return blurred
+  return flags
 }
 
 private fun openAppSettings(context: Context) {

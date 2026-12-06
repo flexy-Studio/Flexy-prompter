@@ -362,7 +362,7 @@ class EnglishSpeechTracker(
               onNoMatchInNoise(noMatchStreak)
             }
             if (isTrackingRequested) {
-              scheduleRestart(delayMs = 15L, rebuildRecognizer = false, keepListeningStatus = true)
+              scheduleRestart(delayMs = 50L, rebuildRecognizer = false, keepListeningStatus = true)
             }
           }
           SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
@@ -401,7 +401,7 @@ class EnglishSpeechTracker(
         }
         onSessionCycleComplete()
         if (isTrackingRequested) {
-          scheduleRestart(delayMs = 10L, rebuildRecognizer = false, keepListeningStatus = true)
+          scheduleRestart(delayMs = 50L, rebuildRecognizer = false, keepListeningStatus = true)
         }
       }
 

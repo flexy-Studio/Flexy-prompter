@@ -19,6 +19,7 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -30,6 +31,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -47,10 +49,15 @@ import com.example.ui.theme.PureAmoledWhite
 import kotlin.math.pow
 import kotlin.random.Random
 
-private const val MAX_ACTIVE_SPARKS = 90
+private const val MAX_ACTIVE_SPARKS = 48
 private const val ILLUMINATION_TRANSITION_MS = 120L
 private const val UNREAD_TEXT_SCALE = 0.92f
 private const val SPOKEN_TEXT_SCALE = 1.06f
+
+private const val CUE_NONE: Byte = 0
+private const val CUE_PAUSE: Byte = 1
+private const val CUE_LOUD: Byte = 2
+private const val CUE_SLOW: Byte = 3
 
 private data class SparkParticle(
   val startX: Float,
@@ -64,20 +71,42 @@ private data class SparkParticle(
   val color: Color,
 )
 
+private class PrecomputedTextGeometry(
+  val textLength: Int,
+  val lineCount: Int,
+  val lineTops: FloatArray,
+  val lineBottoms: FloatArray,
+  val lineBaselines: FloatArray,
+  val lineStarts: IntArray,
+  val lineEnds: IntArray,
+  val charDrawable: BooleanArray,
+  val boxLeft: FloatArray,
+  val boxTop: FloatArray,
+  val boxWidth: FloatArray,
+  val boxHeight: FloatArray,
+  val drawX: FloatArray,
+  val drawY: FloatArray,
+  val pivotX: FloatArray,
+  val pivotY: FloatArray,
+  val cueTypeCode: ByteArray,
+  val charLayouts: Array<TextLayoutResult?>,
+  val charStrings: Array<String?>,
+)
+
 @Composable
 fun SparkTeleprompterText(
   scriptId: Long,
   displayText: String,
   tokens: List<ScriptToken>,
   cues: List<CueMarker>,
-  blurredCharIndices: Set<Int>,
+  blurredCharFlags: BooleanArray,
   spokenEndChar: Int,
   baseTextStyle: TextStyle,
   spokenColor: Color,
   unreadColor: Color,
   sparksEnabled: Boolean,
   isStealth: Boolean,
-  scrollValuePx: Float,
+  scrollValueProvider: () -> Float,
   viewportHeightPx: Float,
   lineHeightPx: Float,
   onTextLayout: (TextLayoutResult) -> Unit,
@@ -123,6 +152,22 @@ fun SparkTeleprompterText(
       HashMap<Char, TextLayoutResult>(96)
     }
 
+  val precomputed =
+    remember(layoutResult, displayText, cues, lockedLayoutStyle) {
+      val layout = layoutResult ?: return@remember null
+      if (displayText.isEmpty() || layout.layoutInput.text.length != displayText.length) {
+        return@remember null
+      }
+      buildPrecomputedGeometry(
+        layout = layout,
+        displayText = displayText,
+        cues = cues,
+        lockedLayoutStyle = lockedLayoutStyle,
+        textMeasurer = textMeasurer,
+        glyphCache = glyphCache,
+      )
+    }
+
   var prevSpokenEnd by remember(scriptId, displayText.length) { mutableIntStateOf(0) }
   val charLitAtMs = remember(scriptId, displayText.length) { mutableStateMapOf<Int, Long>() }
   val particles = remember(scriptId) { mutableStateListOf<SparkParticle>() }
@@ -136,52 +181,53 @@ fun SparkTeleprompterText(
   val minVyPx = with(density) { 12.dp.toPx() }
   val maxVyPx = with(density) { 46.dp.toPx() }
 
-  LaunchedEffect(spokenEndChar, sparksEnabled) {
+  LaunchedEffect(spokenEndChar, sparksEnabled, precomputed) {
     val safeEnd = spokenEndChar.coerceIn(0, displayText.length)
     val now = System.nanoTime() / 1_000_000L
 
     if (safeEnd < prevSpokenEnd) {
       particles.clear()
-      val keysToRemove = charLitAtMs.keys.filter { it >= safeEnd }
-      keysToRemove.forEach { charLitAtMs.remove(it) }
+      charLitAtMs.clear()
       prevSpokenEnd = safeEnd
       return@LaunchedEffect
     }
 
     if (safeEnd > prevSpokenEnd) {
+      // Prune completed character transitions so map stays tiny (<= 16 items)
+      val staleKeys = charLitAtMs.entries.filter { now - it.value >= ILLUMINATION_TRANSITION_MS }.map { it.key }
+      staleKeys.forEach { charLitAtMs.remove(it) }
+
+      val nonSpaceIndices = ArrayList<Int>(16)
       for (idx in prevSpokenEnd until safeEnd) {
         if (idx < displayText.length && !displayText[idx].isWhitespace()) {
-          charLitAtMs[idx] = now
+          nonSpaceIndices.add(idx)
         }
       }
 
-      val layout = layoutResult
-      if (
-        sparksEnabled &&
-          layout != null &&
-          layout.layoutInput.text.length == displayText.length
-      ) {
+      // On multi-word catch-up, animate only the trailing 10 chars to keep frame times flat
+      val animTarget = if (nonSpaceIndices.size > 10) nonSpaceIndices.takeLast(10) else nonSpaceIndices
+      for (idx in animTarget) {
+        charLitAtMs[idx] = now
+      }
+
+      val geom = precomputed
+      if (sparksEnabled && geom != null && nonSpaceIndices.isNotEmpty()) {
         val rng = Random(now xor safeEnd.toLong())
-        val nonSpaceIndices =
-          (prevSpokenEnd until safeEnd).filter { idx ->
-            idx < displayText.length && !displayText[idx].isWhitespace()
-          }
-        val sampled =
-          if (nonSpaceIndices.size > 10) {
-            nonSpaceIndices.filterIndexed { i, _ -> i % 2 == 0 }.take(10)
-          } else {
-            nonSpaceIndices
-          }
+        val sampled = if (nonSpaceIndices.size > 6) nonSpaceIndices.takeLast(6) else nonSpaceIndices
         val sparkColor = if (isStealth) PureAmoledWhite else Color(0xFFF3F6FF)
+        val countPerChar = if (sampled.size <= 3) 2 else 1
         for (charIdx in sampled) {
-          val box = layout.getBoundingBox(charIdx)
-          val count = if (sampled.size <= 3) 3 else 2
-          repeat(count) {
+          if (charIdx >= geom.textLength || !geom.charDrawable[charIdx]) continue
+          val bLeft = geom.boxLeft[charIdx]
+          val bWidth = geom.boxWidth[charIdx].coerceAtLeast(4f)
+          val bBottom = geom.boxTop[charIdx] + geom.boxHeight[charIdx]
+          val bHeight = geom.boxHeight[charIdx]
+          repeat(countPerChar) {
             if (particles.size >= MAX_ACTIVE_SPARKS) {
               particles.removeAt(0)
             }
-            val spawnX = box.left + rng.nextFloat() * box.width.coerceAtLeast(4f)
-            val spawnY = box.bottom - box.height * (0.12f + rng.nextFloat() * 0.25f)
+            val spawnX = bLeft + rng.nextFloat() * bWidth
+            val spawnY = bBottom - bHeight * (0.12f + rng.nextFloat() * 0.25f)
             particles.add(
               SparkParticle(
                 startX = spawnX,
@@ -191,7 +237,7 @@ fun SparkTeleprompterText(
                 radiusPx = minRadiusPx + rng.nextFloat() * (maxRadiusPx - minRadiusPx),
                 initialAlpha = 0.65f + rng.nextFloat() * 0.35f,
                 createdMs = now,
-                lifetimeMs = 520L + rng.nextLong(320L),
+                lifetimeMs = 460L + rng.nextLong(260L),
                 color = sparkColor,
               )
             )
@@ -212,9 +258,10 @@ fun SparkTeleprompterText(
         val now = System.nanoTime() / 1_000_000L
         frameNowMs = now
         particles.removeAll { now - it.createdMs >= it.lifetimeMs }
-        val hasActiveCharAnim =
-          charLitAtMs.values.any { litAt -> now - litAt < ILLUMINATION_TRANSITION_MS }
-        if (particles.isEmpty() && !hasActiveCharAnim) {
+        val completedKeys =
+          charLitAtMs.entries.filter { now - it.value >= ILLUMINATION_TRANSITION_MS }.map { it.key }
+        completedKeys.forEach { charLitAtMs.remove(it) }
+        if (particles.isEmpty() && charLitAtMs.isEmpty()) {
           isTickerRunning = false
         }
       }
@@ -248,72 +295,54 @@ fun SparkTeleprompterText(
           }
         )
         .drawWithContent {
-          val layout = layoutResult ?: return@drawWithContent
-          if (layout.layoutInput.text.length != displayText.length || displayText.isEmpty()) {
-            return@drawWithContent
-          }
-
+          val geom = precomputed ?: return@drawWithContent
           val now = frameNowMs
-          val topBound = (scrollValuePx - lineHeightPx * 1.4f).coerceAtLeast(0f)
-          val bottomBound = scrollValuePx + viewportHeightPx + lineHeightPx * 1.4f
+          val scrollPx = scrollValueProvider()
+          val topBound = (scrollPx - lineHeightPx * 1.4f).coerceAtLeast(0f)
+          val bottomBound = scrollPx + viewportHeightPx + lineHeightPx * 1.4f
           val blurJitterX = fontSizePx * 0.16f
           val blurJitterY = fontSizePx * 0.08f
           val frostedHazeColor = spokenColor.copy(alpha = 0.09f)
+          val blurInkArgb = spokenColor.copy(alpha = 0.34f).toArgb()
+          val blurFlagSize = blurredCharFlags.size
 
-          for (line in 0 until layout.lineCount) {
-            val lineTop = layout.getLineTop(line)
-            val lineBottom = layout.getLineBottom(line)
+          for (line in 0 until geom.lineCount) {
+            val lineBottom = geom.lineBottoms[line]
             if (lineBottom < topBound) continue
+            val lineTop = geom.lineTops[line]
             if (lineTop > bottomBound) break
 
-            val lineBaseline = layout.getLineBaseline(line)
-            val lineStart = layout.getLineStart(line)
-            val lineEnd = layout.getLineEnd(line, visibleEnd = true).coerceAtMost(displayText.length)
+            val lineBaseline = geom.lineBaselines[line]
+            val lineStart = geom.lineStarts[line]
+            val lineEnd = geom.lineEnds[line]
 
             for (i in lineStart until lineEnd) {
-              val ch = displayText[i]
-              if (ch.isWhitespace()) continue
+              if (!geom.charDrawable[i]) continue
 
-              val box = layout.getBoundingBox(i)
-              val isBlurred = i >= spokenEndChar && i in blurredCharIndices
-
+              val isBlurred = i >= spokenEndChar && i < blurFlagSize && blurredCharFlags[i]
               if (isBlurred) {
-                // Multi-pass Gaussian smear + subtle frosted haze renders letters completely unreadable
+                val bLeft = geom.boxLeft[i]
+                val bTop = geom.boxTop[i]
+                val bWidth = geom.boxWidth[i]
+                val bHeight = geom.boxHeight[i]
                 drawRect(
                   color = frostedHazeColor,
-                  topLeft = Offset(box.left - 1f, box.top + box.height * 0.12f),
-                  size = androidx.compose.ui.geometry.Size(box.width + 2f, box.height * 0.78f),
+                  topLeft = Offset(bLeft - 1f, bTop + bHeight * 0.12f),
+                  size = Size(bWidth + 2f, bHeight * 0.78f),
                 )
-                val glyphStr = ch.toString()
-                blurPaint.color = spokenColor.copy(alpha = 0.34f).toArgb()
+                val glyphStr = geom.charStrings[i] ?: continue
+                blurPaint.color = blurInkArgb
                 drawIntoCanvas { canvas ->
                   val nc = canvas.nativeCanvas
-                  nc.drawText(glyphStr, box.left - blurJitterX, lineBaseline - blurJitterY, blurPaint)
-                  nc.drawText(glyphStr, box.left + blurJitterX, lineBaseline + blurJitterY, blurPaint)
-                  nc.drawText(glyphStr, box.left + blurJitterX * 0.6f, lineBaseline - blurJitterY, blurPaint)
-                  nc.drawText(glyphStr, box.left - blurJitterX * 0.6f, lineBaseline + blurJitterY, blurPaint)
+                  nc.drawText(glyphStr, bLeft - blurJitterX, lineBaseline - blurJitterY, blurPaint)
+                  nc.drawText(glyphStr, bLeft + blurJitterX, lineBaseline + blurJitterY, blurPaint)
+                  nc.drawText(glyphStr, bLeft + blurJitterX * 0.6f, lineBaseline - blurJitterY, blurPaint)
+                  nc.drawText(glyphStr, bLeft - blurJitterX * 0.6f, lineBaseline + blurJitterY, blurPaint)
                 }
                 continue
               }
 
-              val charLayout =
-                glyphCache.getOrPut(ch) {
-                  textMeasurer.measure(
-                    text = ch.toString(),
-                    style = lockedLayoutStyle,
-                    maxLines = 1,
-                    softWrap = false,
-                  )
-                }
-
-              val drawX = box.left + (box.width - charLayout.size.width) * 0.5f
-              val drawY = lineBaseline - charLayout.firstBaseline
-              val pivot =
-                Offset(
-                  x = drawX + charLayout.size.width * 0.5f,
-                  y = drawY + charLayout.firstBaseline * 0.68f,
-                )
-
+              val charLayout = geom.charLayouts[i] ?: continue
               val p =
                 if (i < spokenEndChar) {
                   val litAt = charLitAtMs[i]
@@ -321,37 +350,48 @@ fun SparkTeleprompterText(
                     1f
                   } else {
                     val rawT = ((now - litAt).toFloat() / ILLUMINATION_TRANSITION_MS).coerceIn(0f, 1f)
-                    1f - (1f - rawT) * (1f - rawT) * (1f - rawT)
+                    val inv = 1f - rawT
+                    1f - inv * inv * inv
                   }
                 } else {
                   0f
                 }
 
               val scale = lerp(UNREAD_TEXT_SCALE, SPOKEN_TEXT_SCALE, p)
-              val cueMatch = cues.firstOrNull { i in it.startChar until it.endChar }
+              val cueCode = geom.cueTypeCode[i]
               val targetGlyphColor =
-                when (cueMatch?.type) {
-                  CueMarkerType.PAUSE -> CuePauseAmber
-                  CueMarkerType.LOUD -> CueLoudCoral
-                  CueMarkerType.SLOW -> CueSlowMint
-                  null -> spokenColor
+                when (cueCode) {
+                  CUE_PAUSE -> CuePauseAmber
+                  CUE_LOUD -> CueLoudCoral
+                  CUE_SLOW -> CueSlowMint
+                  else -> spokenColor
                 }
               val baseUnreadGlyphColor =
-                when (cueMatch?.type) {
-                  CueMarkerType.PAUSE -> CuePauseAmber.copy(alpha = 0.72f)
-                  CueMarkerType.LOUD -> CueLoudCoral.copy(alpha = 0.72f)
-                  CueMarkerType.SLOW -> CueSlowMint.copy(alpha = 0.72f)
-                  null -> unreadColor
+                when (cueCode) {
+                  CUE_PAUSE -> CuePauseAmber.copy(alpha = 0.72f)
+                  CUE_LOUD -> CueLoudCoral.copy(alpha = 0.72f)
+                  CUE_SLOW -> CueSlowMint.copy(alpha = 0.72f)
+                  else -> unreadColor
                 }
-              val glyphColor = lerp(baseUnreadGlyphColor, targetGlyphColor, p)
+              val glyphColor =
+                when {
+                  p <= 0f -> baseUnreadGlyphColor
+                  p >= 1f -> targetGlyphColor
+                  else -> lerp(baseUnreadGlyphColor, targetGlyphColor, p)
+                }
+
+              val dX = geom.drawX[i]
+              val dY = geom.drawY[i]
+              val pX = geom.pivotX[i]
+              val pY = geom.pivotY[i]
 
               withTransform({
-                scale(scaleX = scale, scaleY = scale, pivot = pivot)
+                scale(scaleX = scale, scaleY = scale, pivot = Offset(pX, pY))
               }) {
                 drawText(
                   textLayoutResult = charLayout,
                   color = glyphColor,
-                  topLeft = Offset(drawX, drawY),
+                  topLeft = Offset(dX, dY),
                 )
               }
             }
@@ -386,6 +426,116 @@ fun SparkTeleprompterText(
             }
           }
         },
+  )
+}
+
+private fun buildPrecomputedGeometry(
+  layout: TextLayoutResult,
+  displayText: String,
+  cues: List<CueMarker>,
+  lockedLayoutStyle: TextStyle,
+  textMeasurer: TextMeasurer,
+  glyphCache: HashMap<Char, TextLayoutResult>,
+): PrecomputedTextGeometry {
+  val n = displayText.length
+  val lineCount = layout.lineCount
+  val lineTops = FloatArray(lineCount)
+  val lineBottoms = FloatArray(lineCount)
+  val lineBaselines = FloatArray(lineCount)
+  val lineStarts = IntArray(lineCount)
+  val lineEnds = IntArray(lineCount)
+
+  val charDrawable = BooleanArray(n)
+  val boxLeft = FloatArray(n)
+  val boxTop = FloatArray(n)
+  val boxWidth = FloatArray(n)
+  val boxHeight = FloatArray(n)
+  val drawX = FloatArray(n)
+  val drawY = FloatArray(n)
+  val pivotX = FloatArray(n)
+  val pivotY = FloatArray(n)
+  val cueTypeCode = ByteArray(n)
+  val charLayouts = arrayOfNulls<TextLayoutResult>(n)
+  val charStrings = arrayOfNulls<String>(n)
+
+  for (cue in cues) {
+    val code =
+      when (cue.type) {
+        CueMarkerType.PAUSE -> CUE_PAUSE
+        CueMarkerType.LOUD -> CUE_LOUD
+        CueMarkerType.SLOW -> CUE_SLOW
+      }
+    val start = cue.startChar.coerceIn(0, n)
+    val end = cue.endChar.coerceIn(0, n)
+    for (idx in start until end) {
+      cueTypeCode[idx] = code
+    }
+  }
+
+  for (line in 0 until lineCount) {
+    lineTops[line] = layout.getLineTop(line)
+    lineBottoms[line] = layout.getLineBottom(line)
+    val baseline = layout.getLineBaseline(line)
+    lineBaselines[line] = baseline
+    val lStart = layout.getLineStart(line)
+    val lEnd = layout.getLineEnd(line, visibleEnd = true).coerceAtMost(n)
+    lineStarts[line] = lStart
+    lineEnds[line] = lEnd
+
+    for (i in lStart until lEnd) {
+      val ch = displayText[i]
+      if (ch.isWhitespace()) continue
+
+      charDrawable[i] = true
+      val str = ch.toString()
+      charStrings[i] = str
+
+      val box = layout.getBoundingBox(i)
+      boxLeft[i] = box.left
+      boxTop[i] = box.top
+      boxWidth[i] = box.width
+      boxHeight[i] = box.height
+
+      val cLayout =
+        glyphCache.getOrPut(ch) {
+          textMeasurer.measure(
+            text = str,
+            style = lockedLayoutStyle,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+      charLayouts[i] = cLayout
+
+      val dx = box.left + (box.width - cLayout.size.width) * 0.5f
+      val dy = baseline - cLayout.firstBaseline
+      drawX[i] = dx
+      drawY[i] = dy
+      pivotX[i] = dx + cLayout.size.width * 0.5f
+      pivotY[i] = dy + cLayout.firstBaseline * 0.68f
+    }
+  }
+
+  return PrecomputedTextGeometry(
+    textLength = n,
+    lineCount = lineCount,
+    lineTops = lineTops,
+    lineBottoms = lineBottoms,
+    lineBaselines = lineBaselines,
+    lineStarts = lineStarts,
+    lineEnds = lineEnds,
+    charDrawable = charDrawable,
+    boxLeft = boxLeft,
+    boxTop = boxTop,
+    boxWidth = boxWidth,
+    boxHeight = boxHeight,
+    drawX = drawX,
+    drawY = drawY,
+    pivotX = pivotX,
+    pivotY = pivotY,
+    cueTypeCode = cueTypeCode,
+    charLayouts = charLayouts,
+    charStrings = charStrings,
   )
 }
 

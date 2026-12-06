@@ -5,6 +5,7 @@ import com.example.speech.ScriptAligner
 import com.example.speech.ScriptToken
 import com.example.speech.ScriptTokenizer
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.QuotaExceededException
@@ -139,12 +140,14 @@ class HybridAiResyncService {
     )
   }
 
+  private fun isFirebaseReady(): Boolean = runCatching { FirebaseApp.getInstance() }.isSuccess
+
   suspend fun resyncFromNoisyHypotheses(
     tokens: List<ScriptToken>,
     anchorIndex: Int,
     recentHypotheses: List<String>,
   ): AiResyncDecision {
-    if (tokens.isEmpty() || anchorIndex >= tokens.size || recentHypotheses.isEmpty()) {
+    if (!isFirebaseReady() || tokens.isEmpty() || anchorIndex >= tokens.size || recentHypotheses.isEmpty()) {
       return AiResyncDecision.Freeze
     }
 
@@ -178,7 +181,7 @@ class HybridAiResyncService {
     tokens: List<ScriptToken>,
     anchorIndex: Int,
   ): AiResyncDecision {
-    if (wavBytes.isEmpty() || tokens.isEmpty() || anchorIndex >= tokens.size) {
+    if (!isFirebaseReady() || wavBytes.isEmpty() || tokens.isEmpty() || anchorIndex >= tokens.size) {
       return AiResyncDecision.Freeze
     }
 
@@ -227,6 +230,11 @@ class HybridAiResyncService {
 
   suspend fun preparePhoneticAliases(scriptText: String): Result<Map<String, Set<String>>> {
     if (scriptText.isBlank()) return Result.success(emptyMap())
+    if (!isFirebaseReady()) {
+      return Result.failure(
+        IllegalStateException("ИИ-подготовка недоступна в этой сборке без Firebase; сам суфлёр работает локально.")
+      )
+    }
     val prompt =
       """
       Analyze this English school speech that a 7th-grade student will read aloud in a noisy classroom.

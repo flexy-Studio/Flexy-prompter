@@ -255,6 +255,108 @@ class ScriptAligner {
         continue
       }
 
+      // Handle contractions in script (e.g. "we've" -> spoken "we have" or partial "we")
+      val targetContraction = CONTRACTION_EXPANSIONS[tokens[cursor].normalized]
+      if (targetContraction != null && targetContraction.size == 2) {
+        if (i + 1 < spokenWords.size && spoken == targetContraction[0] && spokenWords[i + 1] == targetContraction[1]) {
+          anyMatch = true
+          cursor += 1
+          activeIndex = cursor
+          lastMatchedFraction = 0f
+          i += 2
+          continue
+        }
+        if (isLastSpokenToken && spoken == targetContraction[0]) {
+          anyMatch = true
+          activeIndex = cursor
+          lastMatchedFraction = 0.45f
+          i++
+          continue
+        }
+      }
+
+      // Handle ASR splitting a compound script word (e.g. "every one" -> "everyone")
+      if (i + 1 < spokenWords.size) {
+        val joinedSpoken = spoken + spokenWords[i + 1]
+        val (joinedScore, _) =
+          scoreWordMatch(joinedSpoken, tokens[cursor], allowPartialPrefix = false, phoneticAliases)
+        if (joinedScore >= 0.80f) {
+          anyMatch = true
+          cursor += 1
+          activeIndex = cursor
+          lastMatchedFraction = 0f
+          i += 2
+          continue
+        }
+      }
+
+      // Handle ASR merging two adjacent script tokens (e.g. "wellbuilt" -> "well" + "built")
+      if (cursor + 1 < tokens.size) {
+        val mergedTarget = tokens[cursor].normalized + tokens[cursor + 1].normalized
+        if (
+          spoken == mergedTarget ||
+            (mergedTarget.length >= 5 && levenshtein(spoken, mergedTarget, maxAllowed = 1) <= 1)
+        ) {
+          anyMatch = true
+          cursor += 2
+          activeIndex = cursor
+          lastMatchedFraction = 0f
+          i++
+          continue
+        }
+      }
+
+      // Handle 1 swallowed short filler/article/preposition (<= 3 chars, e.g. "a", "the", "to", "in")
+      if (cursor + 1 < tokens.size && tokens[cursor].normalized.length <= 3) {
+        val (nextScore, nextFraction) =
+          scoreWordMatch(
+            spoken,
+            tokens[cursor + 1],
+            allowPartialPrefix = isLastSpokenToken,
+            phoneticAliases,
+          )
+        if (nextScore >= 0.85f) {
+          anyMatch = true
+          if (isLastSpokenToken && nextFraction < 0.99f) {
+            cursor += 1
+            activeIndex = cursor
+            lastMatchedFraction = nextFraction
+          } else {
+            cursor += 2
+            activeIndex = cursor
+            lastMatchedFraction = 0f
+          }
+          i++
+          continue
+        }
+        if (i + 1 < spokenWords.size) {
+          val nextContraction = CONTRACTION_EXPANSIONS[tokens[cursor + 1].normalized]
+          val isNextContraction =
+            nextContraction != null &&
+              nextContraction.size == 2 &&
+              spoken == nextContraction[0] &&
+              spokenWords[i + 1] == nextContraction[1]
+          val joinedNextScore =
+            if (isNextContraction) 1.0f
+            else
+              scoreWordMatch(
+                  spoken + spokenWords[i + 1],
+                  tokens[cursor + 1],
+                  allowPartialPrefix = false,
+                  phoneticAliases,
+                )
+                .first
+          if (joinedNextScore >= 0.85f) {
+            anyMatch = true
+            cursor += 2
+            activeIndex = cursor
+            lastMatchedFraction = 0f
+            i += 2
+            continue
+          }
+        }
+      }
+
       val maxCandidate = min(tokens.size - 1, cursor + MAX_SKIP_WORDS)
       var jumped = false
       if (i + 1 < spokenWords.size) {
@@ -387,10 +489,9 @@ class ScriptAligner {
       return 0.94f to 1.0f
     }
 
-    if (allowPartialPrefix && spoken.isNotEmpty() && targetNorm.startsWith(spoken)) {
+    if (allowPartialPrefix && spoken.length >= 2 && targetNorm.startsWith(spoken)) {
       val frac = (spoken.length.toFloat() / targetNorm.length.toFloat()).coerceIn(0.22f, 0.95f)
-      val score = if (spoken.length == 1 && targetNorm.length > 1) 0.78f else 0.92f
-      return score to frac
+      return 0.92f to frac
     }
 
     val maxLen = max(spoken.length, targetNorm.length)
@@ -443,10 +544,14 @@ class ScriptAligner {
       "you're" to listOf("you", "are"),
       "we're" to listOf("we", "are"),
       "they're" to listOf("they", "are"),
+      "he's" to listOf("he", "is"),
+      "she's" to listOf("she", "is"),
       "it's" to listOf("it", "is"),
       "that's" to listOf("that", "is"),
       "what's" to listOf("what", "is"),
       "there's" to listOf("there", "is"),
+      "who's" to listOf("who", "is"),
+      "let's" to listOf("let", "us"),
       "don't" to listOf("do", "not"),
       "doesn't" to listOf("does", "not"),
       "didn't" to listOf("did", "not"),
@@ -455,11 +560,25 @@ class ScriptAligner {
       "won't" to listOf("will", "not"),
       "isn't" to listOf("is", "not"),
       "aren't" to listOf("are", "not"),
+      "wasn't" to listOf("was", "not"),
+      "weren't" to listOf("were", "not"),
+      "haven't" to listOf("have", "not"),
+      "hasn't" to listOf("has", "not"),
+      "couldn't" to listOf("could", "not"),
+      "wouldn't" to listOf("would", "not"),
+      "shouldn't" to listOf("should", "not"),
       "i've" to listOf("i", "have"),
+      "you've" to listOf("you", "have"),
       "we've" to listOf("we", "have"),
+      "they've" to listOf("they", "have"),
       "i'll" to listOf("i", "will"),
+      "you'll" to listOf("you", "will"),
+      "he'll" to listOf("he", "will"),
+      "she'll" to listOf("she", "will"),
       "we'll" to listOf("we", "will"),
+      "they'll" to listOf("they", "will"),
       "i'd" to listOf("i", "would"),
+      "you'd" to listOf("you", "would"),
       "gonna" to listOf("going", "to"),
       "wanna" to listOf("want", "to"),
     )

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiResyncDecision
 import com.example.ai.HybridAiResyncService
+import com.example.ai.isFirebaseConfigured
 import com.example.data.local.CueFlowDatabase
 import com.example.data.local.PrompterSettings
 import com.example.data.local.SettingsRepository
@@ -16,7 +17,6 @@ import com.example.speech.AlignmentProgress
 import com.example.speech.CueMarker
 import com.example.speech.EnglishSpeechTracker
 import com.example.speech.ListeningStatus
-import com.example.speech.NoiseSuppressedAudioCapture
 import com.example.speech.ScriptAligner
 import com.example.speech.ScriptToken
 import com.example.speech.ScriptTokenizer
@@ -172,7 +172,7 @@ class CueFlowViewModel(
     }
     viewModelScope.launch {
       speechTracker.rmsLevel.collect { rms ->
-        if (rms >= 0.22f) {
+        if (rms >= 0.34f) {
           lastVoiceEnergyMs = System.currentTimeMillis()
         }
         _teleprompterState.update { it.copy(rmsLevel = rms) }
@@ -216,8 +216,14 @@ class CueFlowViewModel(
           _aiPrepState.value = AiPrepUiState.Ready(aliases.size)
         },
         onFailure = { err ->
-          _aiPrepState.value =
-            AiPrepUiState.Error(err.localizedMessage ?: "Не удалось подготовить ИИ-словарь")
+          val raw = err.localizedMessage.orEmpty()
+          val friendly =
+            if (raw.contains("FirebaseApp", ignoreCase = true) || raw.contains("App Check", ignoreCase = true)) {
+              "ИИ-словарь недоступен в этой сборке без Firebase; сам суфлёр работает локально."
+            } else {
+              "Не удалось подготовить ИИ-словарь; суфлёр продолжит работу локально."
+            }
+          _aiPrepState.value = AiPrepUiState.Error(friendly)
         },
       )
     }
@@ -274,7 +280,11 @@ class CueFlowViewModel(
             orientationMode = OrientationMode.AUTO,
           )
         }
-        if (aliases.isEmpty() && _teleprompterState.value.settings.aiNoiseBoostEnabled) {
+        if (
+          aliases.isEmpty() &&
+            _teleprompterState.value.settings.aiNoiseBoostEnabled &&
+            isFirebaseConfigured(getApplication())
+        ) {
           prepareAiAliasesForScript(scriptId, script.content)
         }
       }
@@ -655,32 +665,35 @@ class CueFlowViewModel(
             continue
           }
 
-          val voiceActive = state.rmsLevel >= 0.22f || (now - lastVoiceEnergyMs) <= 210L
+          val voiceActive = state.rmsLevel >= 0.34f || (now - lastVoiceEnergyMs) <= 130L
           if (!voiceActive) continue
-          if (now - lastMatchTimestampMs < 165L) continue
+          if (now - lastMatchTimestampMs < 210L) continue
 
           val baseIdx =
             maxOf(utteranceAnchorWordIndex, confirmedAlignment.completedWordCount)
               .coerceIn(0, tokens.size)
           if (baseIdx >= tokens.size) continue
 
-          val leadWordIdx = (baseIdx + 1).coerceAtMost(tokens.lastIndex)
-          val maxLeadCharEnd = tokens[leadWordIdx].endChar
+          val currentWordToken = tokens[baseIdx]
+          val confirmedOffset = confirmedAlignment.matchedCharEndOffset
+          val maxLeadCharEnd =
+            minOf(
+              currentWordToken.endChar,
+              maxOf(confirmedOffset, currentWordToken.startChar) + 5,
+            )
           val curAlignment = state.alignment
-          val baseOffset =
-            maxOf(curAlignment.matchedCharEndOffset, confirmedAlignment.matchedCharEndOffset)
+          val baseOffset = maxOf(curAlignment.matchedCharEndOffset, confirmedOffset)
           if (baseOffset >= maxLeadCharEnd) continue
 
           val wpm =
             (if (state.liveWpm >= 80) state.liveWpm else state.settings.fallbackWpm)
-              .coerceIn(105, 185)
-          val charsPerSec = (wpm * 5.6f) / 60f
-          val boost = if (state.rmsLevel > 0.48f) 1.15f else 1.0f
+              .coerceIn(95, 165)
+          val charsPerSec = (wpm * 5.2f) / 60f
+          val boost = if (state.rmsLevel > 0.52f) 1.12f else 1.0f
           val deltaChars = (charsPerSec * boost * (dtMs / 1000f)).toInt().coerceAtLeast(1)
           val nextOffset = (baseOffset + deltaChars).coerceAtMost(maxLeadCharEnd)
 
-          val activeToken =
-            tokens.firstOrNull { nextOffset <= it.endChar } ?: tokens.last()
+          val activeToken = currentWordToken
           val span = (activeToken.endChar - activeToken.startChar).coerceAtLeast(1)
           val frac =
             ((nextOffset - activeToken.startChar).toFloat() / span.toFloat()).coerceIn(0f, 1f)
@@ -773,7 +786,6 @@ class CueFlowViewModel(
       if (chosen.completedWordCount > _teleprompterState.value.alignment.completedWordCount) {
         recordWordProgressForWpm(chosen.completedWordCount)
       }
-      pushUpcomingBiasingWords(chosen.completedWordCount)
       _teleprompterState.update { state ->
         val displayOffset = state.alignment.matchedCharEndOffset
         val next =
@@ -811,7 +823,7 @@ class CueFlowViewModel(
 
   private fun maybeTriggerHypothesisAiResync(now: Long) {
     val state = _teleprompterState.value
-    if (!state.settings.aiNoiseBoostEnabled) return
+    if (!state.settings.aiNoiseBoostEnabled || !isFirebaseConfigured(getApplication())) return
     if (aiResyncJob?.isActive == true) return
     if (now - lastMatchTimestampMs < 1_300L) return
     if (now - lastAiResyncAttemptMs < 2_400L) return
@@ -831,33 +843,11 @@ class CueFlowViewModel(
       }
   }
 
-  private fun handleNoMatchInNoise(streak: Int) {
-    val state = _teleprompterState.value
-    if (!state.settings.aiNoiseBoostEnabled) return
-    if (streak < 2) return
+  private fun handleNoMatchInNoise(@Suppress("UNUSED_PARAMETER") streak: Int) {
+    // Keep SpeechRecognizer continuously active; never hijack mic for 1.8s external capture,
+    // which caused 2-second recognition blackouts and full-line catch-up dumps.
     val now = System.currentTimeMillis()
-    if (aiResyncJob?.isActive == true) return
-    if (now - lastAiResyncAttemptMs < 5_000L) return
-
-    val anchorSnapshot = utteranceAnchorWordIndex
-    val tokensSnapshot = currentTokens
-    lastAiResyncAttemptMs = now
-
-    aiResyncJob =
-      viewModelScope.launch {
-        _teleprompterState.update { it.copy(isAiResyncing = true) }
-        speechTracker.pauseForExternalAudioCapture()
-        val wavClip = NoiseSuppressedAudioCapture.recordWavClip(durationMs = 1_800L)
-        if (_teleprompterState.value.script != null && !_teleprompterState.value.isAutoScrollActive) {
-          speechTracker.startTracking()
-        }
-        if (wavClip != null) {
-          val decision = aiService.resyncFromAudioClip(wavClip, tokensSnapshot, anchorSnapshot)
-          applyAiDecision(decision)
-        } else {
-          _teleprompterState.update { it.copy(isAiResyncing = false) }
-        }
-      }
+    maybeTriggerHypothesisAiResync(now)
   }
 
   private fun applyAiDecision(decision: AiResyncDecision) {
@@ -899,14 +889,10 @@ class CueFlowViewModel(
           _teleprompterState.update { it.copy(isAiResyncing = false) }
         }
       }
-      is AiResyncDecision.Freeze -> {
-        _teleprompterState.update {
-          it.copy(isOffScriptFrozen = true, isAiResyncing = false)
-        }
-      }
+      is AiResyncDecision.Freeze,
       is AiResyncDecision.Error -> {
         _teleprompterState.update {
-          it.copy(isAiResyncing = false, aiNotice = decision.message)
+          it.copy(isAiResyncing = false, aiNotice = null)
         }
       }
     }

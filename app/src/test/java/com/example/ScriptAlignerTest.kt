@@ -97,18 +97,43 @@ class ScriptAlignerTest {
   }
 
   @Test
-  fun `fast 1-char prefix matches expected active word without false skipping`() {
+  fun `fast 2-char prefix matches expected active word without false skipping`() {
     val tokens = ScriptTokenizer.tokenize(sampleScript)
     val result =
       aligner.align(
         tokens = tokens,
         anchorIndex = 0,
-        recognizedText = "good m",
+        recognizedText = "good mo",
         isFinal = false,
       )
     assertEquals(1, result.completedWordCount)
     assertEquals(1, result.activeWordIndex)
-    assertTrue(result.activeWordCharFraction > 0.1f)
+    assertTrue(result.activeWordCharFraction > 0.2f)
+    assertTrue(result.didMatchInThisHypothesis)
+  }
+
+  @Test
+  fun `single stray letter does not overshoot next word while exact 1-letter word matches`() {
+    val tokens = ScriptTokenizer.tokenize("I see morning light")
+    val afterI = aligner.align(tokens, anchorIndex = 0, recognizedText = "I", isFinal = false)
+    assertEquals(1, afterI.completedWordCount)
+
+    val strayS = aligner.align(tokens, anchorIndex = 1, recognizedText = "s", isFinal = false)
+    assertEquals(1, strayS.completedWordCount)
+    assertEquals(0f, strayS.activeWordCharFraction, 0.001f)
+  }
+
+  @Test
+  fun `handles ASR compound split contraction and single swallowed short word without stalling`() {
+    val tokens = ScriptTokenizer.tokenize("We've talked to everyone today")
+    val result =
+      aligner.align(
+        tokens = tokens,
+        anchorIndex = 0,
+        recognizedText = "we have talked every one today",
+        isFinal = true,
+      )
+    assertEquals(tokens.size, result.completedWordCount)
     assertTrue(result.didMatchInThisHypothesis)
   }
 }

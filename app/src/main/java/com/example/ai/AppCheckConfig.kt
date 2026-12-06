@@ -16,10 +16,20 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
-fun configureAppCheck(context: Context, intent: Intent?) {
-  try {
+fun isFirebaseConfigured(context: Context): Boolean {
+  return runCatching {
     if (FirebaseApp.getApps(context).isEmpty()) {
       FirebaseApp.initializeApp(context)
+    }
+    FirebaseApp.getApps(context).isNotEmpty()
+  }.getOrDefault(false)
+}
+
+fun configureAppCheck(context: Context, intent: Intent?) {
+  try {
+    if (!isFirebaseConfigured(context)) {
+      Log.w(TAG, "FirebaseApp is not configured in this build; AI helpers will run disabled.")
+      return
     }
 
     if (BuildConfig.DEBUG) {
@@ -56,7 +66,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         Log.e(TAG, "recaptcha_site_key string resource not found in package.")
       }
     }
-  } catch (e: Exception) {
-    Log.e(TAG, "Failed to initialize Firebase App Check", e)
+  } catch (t: Throwable) {
+    Log.e(TAG, "Failed to initialize Firebase App Check", t)
   }
 }

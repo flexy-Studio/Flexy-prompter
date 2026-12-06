@@ -665,9 +665,9 @@ class CueFlowViewModel(
             continue
           }
 
-          val voiceActive = state.rmsLevel >= 0.34f || (now - lastVoiceEnergyMs) <= 130L
+          val voiceActive = state.rmsLevel >= 0.18f || (now - lastVoiceEnergyMs) <= 350L
           if (!voiceActive) continue
-          if (now - lastMatchTimestampMs < 210L) continue
+          if (now - lastMatchTimestampMs < 120L) continue
 
           val baseIdx =
             maxOf(utteranceAnchorWordIndex, confirmedAlignment.completedWordCount)
@@ -679,7 +679,7 @@ class CueFlowViewModel(
           val maxLeadCharEnd =
             minOf(
               currentWordToken.endChar,
-              maxOf(confirmedOffset, currentWordToken.startChar) + 5,
+              maxOf(confirmedOffset, currentWordToken.startChar) + 8,
             )
           val curAlignment = state.alignment
           val baseOffset = maxOf(curAlignment.matchedCharEndOffset, confirmedOffset)
@@ -687,9 +687,9 @@ class CueFlowViewModel(
 
           val wpm =
             (if (state.liveWpm >= 80) state.liveWpm else state.settings.fallbackWpm)
-              .coerceIn(95, 165)
-          val charsPerSec = (wpm * 5.2f) / 60f
-          val boost = if (state.rmsLevel > 0.52f) 1.12f else 1.0f
+              .coerceIn(100, 190)
+          val charsPerSec = (wpm * 6.2f) / 60f
+          val boost = if (state.rmsLevel > 0.40f) 1.25f else 1.0f
           val deltaChars = (charsPerSec * boost * (dtMs / 1000f)).toInt().coerceAtLeast(1)
           val nextOffset = (baseOffset + deltaChars).coerceAtMost(maxLeadCharEnd)
 

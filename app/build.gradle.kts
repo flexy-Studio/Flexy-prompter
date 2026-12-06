@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.cueflow.xkqmzp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6
-    versionName = "1.0.5"
+    versionCode = 5
+    versionName = "1.0.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -108,6 +108,10 @@ dependencies {
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
+
+  // Локальное потоковое распознавание речи (Vosk). JNA нужен в виде aar для нативных библиотек.
+  implementation("net.java.dev.jna:jna:5.13.0@aar")
+  implementation("com.alphacephei:vosk-android:0.3.47")
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 

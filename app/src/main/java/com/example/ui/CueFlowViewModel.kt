@@ -15,11 +15,11 @@ import com.example.data.local.SpeechScriptEntity
 import com.example.data.repository.ScriptsRepository
 import com.example.speech.AlignmentProgress
 import com.example.speech.CueMarker
-import com.example.speech.EnglishSpeechTracker
 import com.example.speech.ListeningStatus
 import com.example.speech.ScriptAligner
 import com.example.speech.ScriptToken
 import com.example.speech.ScriptTokenizer
+import com.example.speech.VoskSpeechTracker
 import com.example.speech.SpeechDiagnosticInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -150,7 +150,7 @@ class CueFlowViewModel(
   val teleprompterState: StateFlow<TeleprompterUiState> = _teleprompterState.asStateFlow()
 
   private val speechTracker =
-    EnglishSpeechTracker(
+    VoskSpeechTracker(
       context = application.applicationContext,
       onPartialHypothesis = { candidates -> handleHypothesis(candidates, isFinal = false) },
       onFinalHypothesis = { candidates -> handleHypothesis(candidates, isFinal = true) },

@@ -48,7 +48,7 @@ import kotlin.math.pow
 import kotlin.random.Random
 
 private const val MAX_ACTIVE_SPARKS = 90
-private const val ILLUMINATION_TRANSITION_MS = 210L
+private const val ILLUMINATION_TRANSITION_MS = 120L
 private const val UNREAD_TEXT_SCALE = 0.92f
 private const val SPOKEN_TEXT_SCALE = 1.06f
 
@@ -107,10 +107,14 @@ fun SparkTeleprompterText(
     }
   val resolvedTypeface = resolvedTypefaceState.value as? Typeface
 
+  val fontSizePx = with(density) { lockedLayoutStyle.fontSize.toPx() }
   val blurPaint =
-    remember(lockedLayoutStyle.fontSize, resolvedTypeface) {
+    remember(fontSizePx, resolvedTypeface) {
+      val blurRadius = (fontSizePx * 0.48f).coerceIn(14f, 44f)
       android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         typeface = resolvedTypeface
+        textSize = fontSizePx * UNREAD_TEXT_SCALE
+        maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
       }
     }
 
@@ -250,19 +254,11 @@ fun SparkTeleprompterText(
           }
 
           val now = frameNowMs
-          val fontSizePx = lockedLayoutStyle.fontSize.toPx()
           val topBound = (scrollValuePx - lineHeightPx * 1.4f).coerceAtLeast(0f)
           val bottomBound = scrollValuePx + viewportHeightPx + lineHeightPx * 1.4f
-
-          // Configure Gaussian BlurMaskFilter once per draw pass if needed
-          if (blurredCharIndices.isNotEmpty()) {
-            blurPaint.textSize = fontSizePx * UNREAD_TEXT_SCALE
-            blurPaint.typeface = resolvedTypeface
-            val blurRadius = (fontSizePx * 0.22f).coerceIn(8f, 24f)
-            if (blurPaint.maskFilter == null) {
-              blurPaint.maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
-            }
-          }
+          val blurJitterX = fontSizePx * 0.16f
+          val blurJitterY = fontSizePx * 0.08f
+          val frostedHazeColor = spokenColor.copy(alpha = 0.09f)
 
           for (line in 0 until layout.lineCount) {
             val lineTop = layout.getLineTop(line)
@@ -282,15 +278,20 @@ fun SparkTeleprompterText(
               val isBlurred = i >= spokenEndChar && i in blurredCharIndices
 
               if (isBlurred) {
-                // Strong real Gaussian blur on hidden memory-practice words (no asterisks/dots!)
-                blurPaint.color = spokenColor.copy(alpha = 0.78f).toArgb()
+                // Multi-pass Gaussian smear + subtle frosted haze renders letters completely unreadable
+                drawRect(
+                  color = frostedHazeColor,
+                  topLeft = Offset(box.left - 1f, box.top + box.height * 0.12f),
+                  size = androidx.compose.ui.geometry.Size(box.width + 2f, box.height * 0.78f),
+                )
+                val glyphStr = ch.toString()
+                blurPaint.color = spokenColor.copy(alpha = 0.34f).toArgb()
                 drawIntoCanvas { canvas ->
-                  canvas.nativeCanvas.drawText(
-                    ch.toString(),
-                    box.left,
-                    lineBaseline,
-                    blurPaint,
-                  )
+                  val nc = canvas.nativeCanvas
+                  nc.drawText(glyphStr, box.left - blurJitterX, lineBaseline - blurJitterY, blurPaint)
+                  nc.drawText(glyphStr, box.left + blurJitterX, lineBaseline + blurJitterY, blurPaint)
+                  nc.drawText(glyphStr, box.left + blurJitterX * 0.6f, lineBaseline - blurJitterY, blurPaint)
+                  nc.drawText(glyphStr, box.left - blurJitterX * 0.6f, lineBaseline + blurJitterY, blurPaint)
                 }
                 continue
               }

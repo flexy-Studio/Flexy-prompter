@@ -387,9 +387,10 @@ class ScriptAligner {
       return 0.94f to 1.0f
     }
 
-    if (allowPartialPrefix && spoken.length >= 2 && targetNorm.startsWith(spoken)) {
-      val frac = (spoken.length.toFloat() / targetNorm.length.toFloat()).coerceIn(0.2f, 0.95f)
-      return 0.90f to frac
+    if (allowPartialPrefix && spoken.isNotEmpty() && targetNorm.startsWith(spoken)) {
+      val frac = (spoken.length.toFloat() / targetNorm.length.toFloat()).coerceIn(0.22f, 0.95f)
+      val score = if (spoken.length == 1 && targetNorm.length > 1) 0.78f else 0.92f
+      return score to frac
     }
 
     val maxLen = max(spoken.length, targetNorm.length)

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">CueFlow</string>
+    <string name="app_name">Flexy Prompter</string>
     <string name="library_subtitle">Умный суфлёр для английской речи</string>
     <string name="search_scripts_hint">Поиск выступлений…</string>
     <string name="new_script_cd">Добавить новое выступление</string>

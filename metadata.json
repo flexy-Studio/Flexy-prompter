@@ -1,5 +1,5 @@
 {
-  "name": "CueFlow",
+  "name": "Flexy Prompter",
   "description": "Умный школьный суфлёр с локальным отслеживанием английской речи и чёрным AMOLED-режимом",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

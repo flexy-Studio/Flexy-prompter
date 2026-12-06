@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "CueFlow"
+rootProject.name = "Flexy Prompter"
 
 include(":app")

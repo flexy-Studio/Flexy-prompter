@@ -51,6 +51,7 @@ class EnglishSpeechTracker(
   private var noMatchStreak = 0
   private var sawSpeechEnergyInSession = false
   private var allowOnDeviceAndOffline = true
+  private var biasingStrings: ArrayList<String> = arrayListOf()
 
   private val _status = MutableStateFlow<ListeningStatus>(ListeningStatus.Idle)
   val status: StateFlow<ListeningStatus> = _status.asStateFlow()
@@ -109,6 +110,20 @@ class EnglishSpeechTracker(
     return SpeechRecognizer.isRecognitionAvailable(context) ||
       (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+  }
+
+  fun updateBiasingStrings(words: List<String>) {
+    val clean =
+      words
+        .asSequence()
+        .map { it.trim() }
+        .filter { it.length >= 2 }
+        .distinct()
+        .take(50)
+        .toList()
+    mainHandler.post {
+      biasingStrings = ArrayList(clean)
+    }
   }
 
   fun startTracking() {
@@ -182,8 +197,13 @@ class EnglishSpeechTracker(
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-US")
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1450L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 850L)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && biasingStrings.isNotEmpty()) {
+          putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(biasingStrings))
+          putExtra(RecognizerIntent.EXTRA_ENABLE_BIASING_DEVICE_CONTEXT, true)
+        }
         if (allowOnDeviceAndOffline) {
           putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
@@ -249,11 +269,17 @@ class EnglishSpeechTracker(
     recognizer = null
   }
 
-  private fun scheduleRestart(delayMs: Long, rebuildRecognizer: Boolean = false) {
+  private fun scheduleRestart(
+    delayMs: Long,
+    rebuildRecognizer: Boolean = false,
+    keepListeningStatus: Boolean = false,
+  ) {
     if (!isTrackingRequested) return
     isListeningSessionActive = false
-    _rmsLevel.value = 0f
-    _status.value = ListeningStatus.Restarting
+    if (!keepListeningStatus) {
+      _rmsLevel.value = 0f
+      _status.value = ListeningStatus.Restarting
+    }
     if (rebuildRecognizer) {
       destroyRecognizerSafely()
     }
@@ -336,19 +362,27 @@ class EnglishSpeechTracker(
               onNoMatchInNoise(noMatchStreak)
             }
             if (isTrackingRequested) {
-              scheduleRestart(delayMs = 50L, rebuildRecognizer = false)
+              scheduleRestart(delayMs = 15L, rebuildRecognizer = false, keepListeningStatus = true)
             }
           }
           SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
           SpeechRecognizer.ERROR_CLIENT -> {
             consecutiveErrors++
-            val delay = (180L * consecutiveErrors.coerceAtMost(4))
-            scheduleRestart(delayMs = delay, rebuildRecognizer = true)
+            val delay = (140L * consecutiveErrors.coerceAtMost(4))
+            scheduleRestart(
+              delayMs = delay,
+              rebuildRecognizer = true,
+              keepListeningStatus = consecutiveErrors < 2,
+            )
           }
           else -> {
             consecutiveErrors++
-            val delay = (220L * consecutiveErrors.coerceAtMost(5))
-            scheduleRestart(delayMs = delay, rebuildRecognizer = true)
+            val delay = (180L * consecutiveErrors.coerceAtMost(5))
+            scheduleRestart(
+              delayMs = delay,
+              rebuildRecognizer = true,
+              keepListeningStatus = consecutiveErrors < 2,
+            )
           }
         }
       }
@@ -367,7 +401,7 @@ class EnglishSpeechTracker(
         }
         onSessionCycleComplete()
         if (isTrackingRequested) {
-          scheduleRestart(delayMs = 45L, rebuildRecognizer = false)
+          scheduleRestart(delayMs = 10L, rebuildRecognizer = false, keepListeningStatus = true)
         }
       }
 

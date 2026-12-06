@@ -346,7 +346,7 @@ fun TeleprompterScreen(
         ) {
           Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
             Row(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
               IconButton(
@@ -373,14 +373,14 @@ fun TeleprompterScreen(
               ) {
                 Text(
                   text = "${uiState.alignment.completedWordCount}/${uiState.tokens.size}",
-                  style = MaterialTheme.typography.labelMedium,
+                  style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   maxLines = 1,
                   softWrap = false,
                 )
                 Text(
                   text = "·",
-                  style = MaterialTheme.typography.labelMedium,
+                  style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 TimerAndWpmBadge(
@@ -402,19 +402,19 @@ fun TeleprompterScreen(
                 modifier = Modifier.minimumInteractiveComponentSize().testTag("amoled_mode_button"),
               ) {
                 Row(
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Icon(
                     imageVector = Icons.Filled.Brightness2,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.size(13.dp),
+                    modifier = Modifier.size(12.dp),
                   )
                   Spacer(modifier = Modifier.width(3.dp))
                   Text(
                     text = "AMOLED",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     maxLines = 1,
                     softWrap = false,
@@ -897,11 +897,11 @@ private fun TimerAndWpmBadge(elapsedSec: Int, targetSec: Int, liveWpm: Int) {
 
   Row(
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     Text(
       text = formatted,
-      style = MaterialTheme.typography.labelMedium,
+      style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
       color = timerColor,
       maxLines = 1,
       softWrap = false,
@@ -909,7 +909,7 @@ private fun TimerAndWpmBadge(elapsedSec: Int, targetSec: Int, liveWpm: Int) {
     if (liveWpm > 0) {
       Text(
         text = "· $liveWpm сл/м",
-        style = MaterialTheme.typography.labelMedium,
+        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
         color = MaterialTheme.colorScheme.tertiary,
         maxLines = 1,
         softWrap = false,
@@ -1180,9 +1180,9 @@ private fun computeBlurredCharIndices(
 ): Set<Int> {
   if (!memoryBlurEnabled || tokens.isEmpty()) return emptySet()
   val hideFromIndex = (alignment.activeWordIndex + 1).coerceAtLeast(alignment.completedWordCount)
-  val blurred = HashSet<Int>(tokens.size * 3)
+  val blurred = HashSet<Int>(tokens.size * 4)
   for (t in tokens) {
-    if (t.index >= hideFromIndex && t.original.length >= 4 && t.index % 2 == 1) {
+    if (t.index >= hideFromIndex && t.original.length >= 3 && t.index % 3 != 0) {
       for (cIdx in t.startChar until t.endChar) {
         blurred.add(cIdx)
       }

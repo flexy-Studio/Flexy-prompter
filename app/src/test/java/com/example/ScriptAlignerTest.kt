@@ -95,4 +95,20 @@ class ScriptAlignerTest {
       )
     assertEquals(tokens.size, result.completedWordCount)
   }
+
+  @Test
+  fun `fast 1-char prefix matches expected active word without false skipping`() {
+    val tokens = ScriptTokenizer.tokenize(sampleScript)
+    val result =
+      aligner.align(
+        tokens = tokens,
+        anchorIndex = 0,
+        recognizedText = "good m",
+        isFinal = false,
+      )
+    assertEquals(1, result.completedWordCount)
+    assertEquals(1, result.activeWordIndex)
+    assertTrue(result.activeWordCharFraction > 0.1f)
+    assertTrue(result.didMatchInThisHypothesis)
+  }
 }

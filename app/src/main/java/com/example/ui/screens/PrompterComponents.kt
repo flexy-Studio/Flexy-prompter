@@ -221,7 +221,7 @@ fun PrompterSettingsSheetContent(
     )
     SettingsSwitchRow(
       title = "Режим заучивания (Memory Blur)",
-      subtitle = "Маскирует часть будущих слов для тренировки наизусть",
+      subtitle = "Плотно размывает будущие слова для тренировки наизусть",
       checked = settings.memoryBlurEnabled,
       onCheckedChange = onMemoryBlurChange,
     )

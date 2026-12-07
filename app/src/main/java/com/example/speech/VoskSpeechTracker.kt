@@ -13,6 +13,9 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.zip.ZipInputStream
 import kotlin.math.log10
 import kotlin.math.sqrt
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +57,7 @@ class VoskSpeechTracker(
     const val MODEL_ASSET_DIR = "vosk-model-en"
     const val MODEL_LOCAL_DIR = "vosk-model-en"
     const val MODEL_VERSION = "small-en-us-0.15-v1" // поменяй, если заменишь модель
+    const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
     const val USE_NOISE_SUPPRESSOR = true
     const val NOISE_STREAK_MS = 2_500L
 
@@ -175,7 +179,7 @@ class VoskSpeechTracker(
         return
       }
     if (model == null) {
-      postFailure("Модель не найдена: положи её в assets/$MODEL_ASSET_DIR")
+      postFailure("Модель распознавания недоступна")
       return
     }
     if (!alive()) return
@@ -361,15 +365,96 @@ class VoskSpeechTracker(
       val marker = File(dir, ".ready")
       val ready = marker.exists() && runCatching { marker.readText() }.getOrNull() == MODEL_VERSION
       if (!ready) {
-        if (!modelAssetsPresent()) return null
-        dir.deleteRecursively()
-        copyAssetDir(MODEL_ASSET_DIR, dir)
+        if (modelAssetsPresent()) {
+          postModelLabel("Копирую модель распознавания…")
+          dir.deleteRecursively()
+          copyAssetDir(MODEL_ASSET_DIR, dir)
+        } else {
+          // Модели нет в сборке — скачиваем при первом запуске (один раз, ~40 МБ).
+          downloadModel(dir)
+        }
         marker.writeText(MODEL_VERSION)
       }
       LibVosk.setLogLevel(LogLevel.WARNINGS)
       val model = Model(dir.absolutePath)
       sharedModel = model
       return model
+    }
+  }
+
+  private fun postModelLabel(label: String) {
+    mainHandler.post { _diagnostics.value = _diagnostics.value.copy(lastErrorLabel = label) }
+  }
+
+  /** Скачивает zip с моделью и распаковывает во внутреннее хранилище (без верхней папки). */
+  private fun downloadModel(dir: File) {
+    val tmp = File(appContext.cacheDir, "vosk-model.zip")
+    var conn: HttpURLConnection? = null
+    try {
+      postModelLabel("Скачиваю модель распознавания… 0%")
+      conn = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 15_000
+        readTimeout = 30_000
+        instanceFollowRedirects = true
+      }
+      conn.connect()
+      if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+        throw IOException("HTTP ${conn.responseCode}")
+      }
+      val total = conn.contentLengthLong
+      var done = 0L
+      var lastPct = -1
+      conn.inputStream.use { input ->
+        tmp.outputStream().use { output ->
+          val buf = ByteArray(64 * 1024)
+          while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            output.write(buf, 0, n)
+            done += n
+            if (total > 0) {
+              val pct = (done * 100 / total).toInt()
+              if (pct != lastPct && pct % 5 == 0) {
+                lastPct = pct
+                postModelLabel("Скачиваю модель распознавания… $pct%")
+              }
+            }
+          }
+        }
+      }
+
+      postModelLabel("Распаковываю модель…")
+      dir.deleteRecursively()
+      dir.mkdirs()
+      val rootPath = dir.canonicalPath
+      ZipInputStream(tmp.inputStream().buffered()).use { zin ->
+        var entry = zin.nextEntry
+        while (entry != null) {
+          val relative = entry.name.substringAfter('/', "")
+          if (relative.isNotEmpty()) {
+            val out = File(dir, relative)
+            if (!out.canonicalPath.startsWith(rootPath)) throw IOException("bad zip entry")
+            if (entry.isDirectory) {
+              out.mkdirs()
+            } else {
+              out.parentFile?.mkdirs()
+              out.outputStream().use { zin.copyTo(it) }
+            }
+          }
+          zin.closeEntry()
+          entry = zin.nextEntry
+        }
+      }
+      if (!File(dir, "am").exists()) throw IOException("в архиве нет папки am")
+    } catch (t: Throwable) {
+      dir.deleteRecursively()
+      throw IOException(
+        "не удалось скачать модель (нужен интернет при первом запуске): ${t.localizedMessage ?: t.javaClass.simpleName}",
+        t,
+      )
+    } finally {
+      runCatching { conn?.disconnect() }
+      runCatching { tmp.delete() }
     }
   }
 

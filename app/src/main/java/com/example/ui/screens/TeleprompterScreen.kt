@@ -965,7 +965,7 @@ private fun StudioStatusStrip(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
-          text = "Системный ASR недоступен (например, в эмуляторе). Нажмите для теста без микрофона или включите автопрокрутку.",
+          text = "Распознавание речи недоступно: ${uiState.diagnosticInfo.lastErrorLabel}. Нажмите для теста без микрофона или включите автопрокрутку.",
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSecondaryContainer,
           modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
